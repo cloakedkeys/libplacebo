@@ -2975,9 +2975,20 @@ static bool pass_output_target(struct pass_state *pass)
         }
     }
 
+    // Overlays of cached frames are already part of the image
+    bool need_overlays = pass->info.stage != PL_RENDER_STAGE_BLEND;
+
     pl_rect2d dst_rect = pass->dst_rect;
     if (params->distort_params) {
         struct pl_distort_params dpars = *params->distort_params;
+        if (need_overlays && image->num_overlays) {
+            pl_shader_set_alpha(img_sh(pass, img), &img->repr, PL_ALPHA_PREMULTIPLIED);
+            pl_tex tex = img_tex(pass, img);
+            if (!tex)
+                return false;
+            draw_image_overlays(pass, tex);
+            need_overlays = false;
+        }
         if (dpars.alpha_mode) {
             pl_shader_set_alpha(img_sh(pass, img), &img->repr, dpars.alpha_mode);
             img->repr.alpha = dpars.alpha_mode;
@@ -3284,7 +3295,7 @@ static bool pass_output_target(struct pass_state *pass)
         if (!ok)
             return false;
 
-        if (pass->info.stage != PL_RENDER_STAGE_BLEND) {
+        if (need_overlays) {
             acquire_overlays(pass, image, &pass->overlays_acquired.image);
             draw_overlays(pass, plane->texture, plane->components,
                           plane->component_mapping, image->overlays,

@@ -2867,6 +2867,31 @@ static void translate_srgb_color(float out_color[3], const float in_color[3],
     pl_color_delinearize(csp, out_color);
 }
 
+// Draws the overlays of the image onto `tex`, which contains `pass->img`
+static void draw_image_overlays(struct pass_state *pass, pl_tex tex)
+{
+    const struct pl_frame *image = &pass->image;
+    float sx = tex->params.w / pl_rect_w(pass->dst_rect),
+          sy = tex->params.h / pl_rect_h(pass->dst_rect);
+
+    pl_transform2x2 shift = {
+        .mat.m = {{ sx, 0, }, { 0, sy, }},
+        .c = {
+            -sx * pass->dst_rect.x0,
+            -sy * pass->dst_rect.y0
+        },
+    };
+
+    if (pass->rotation % PL_ROTATION_180 == PL_ROTATION_90) {
+        PL_SWAP(shift.mat.m[0][0], shift.mat.m[0][1]);
+        PL_SWAP(shift.mat.m[1][0], shift.mat.m[1][1]);
+    }
+
+    acquire_overlays(pass, &pass->image, &pass->overlays_acquired.image);
+    draw_overlays(pass, tex, pass->img.comps, NULL, image->overlays,
+                  image->num_overlays, pass->img.color, pass->img.repr, &shift);
+}
+
 static bool pass_output_target(struct pass_state *pass)
 {
     const struct pl_render_params *params = pass->params;
@@ -4358,30 +4383,7 @@ retry:
             if (!ok)
                 goto inter_pass_error;
 
-            float sx = out_w / pl_rect_w(inter_pass.dst_rect),
-                  sy = out_h / pl_rect_h(inter_pass.dst_rect);
-
-            pl_transform2x2 shift = {
-                .mat.m = {{ sx, 0, }, { 0, sy, }},
-                .c = {
-                    -sx * inter_pass.dst_rect.x0,
-                    -sy * inter_pass.dst_rect.y0
-                },
-            };
-
-            if (inter_pass.rotation % PL_ROTATION_180 == PL_ROTATION_90) {
-                PL_SWAP(shift.mat.m[0][0], shift.mat.m[0][1]);
-                PL_SWAP(shift.mat.m[1][0], shift.mat.m[1][1]);
-            }
-
-            acquire_overlays(&inter_pass, &inter_pass.image,
-                             &inter_pass.overlays_acquired.image);
-            draw_overlays(&inter_pass, f->tex, inter_pass.img.comps, NULL,
-                          inter_pass.image.overlays,
-                          inter_pass.image.num_overlays,
-                          inter_pass.img.color,
-                          inter_pass.img.repr,
-                          &shift);
+            draw_image_overlays(&inter_pass, f->tex);
 
             float src_w = fabsf(pl_rect_w(inter_pass.ref_rect)),
                   src_h = fabsf(pl_rect_h(inter_pass.ref_rect));

@@ -235,9 +235,9 @@ struct pl_render_params {
     // source frames as interlaced in the first place.
     const struct pl_deinterlace_params *deinterlace_params;
 
-    // If set, applies an extra distortion matrix to the image, after
-    // scaling and before presenting it to the screen. Can be used for e.g.
-    // fractional rotation.
+    // If set, applies an extra distortion matrix to the image (including any
+    // `image->overlays`), after scaling and before presenting it to the screen.
+    // Can be used for e.g. fractional rotation.
     //
     // Note: The distortion canvas will be set to the size of `target->crop`,
     // so this cannot effectively draw outside the specified target area,

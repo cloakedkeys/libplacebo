@@ -2459,6 +2459,105 @@ static void pl_render_offset_tests(pl_gpu gpu)
     pl_tex_destroy(gpu, &dst);
 }
 
+static struct pl_overlay test_distort_overlay;
+
+static bool test_acquire_overlays(pl_gpu gpu, struct pl_frame *frame)
+{
+    frame->overlays = &test_distort_overlay;
+    frame->num_overlays = 1;
+    return true;
+}
+
+static void pl_render_distort_overlay_tests(pl_gpu gpu)
+{
+    const enum pl_fmt_caps req_caps = PL_FMT_CAP_RENDERABLE |
+                                      PL_FMT_CAP_BLENDABLE |
+                                      PL_FMT_CAP_HOST_READABLE;
+    pl_fmt fmt = pl_find_named_fmt(gpu, "rgba8");
+    if (!fmt || (fmt->caps & req_caps) != req_caps)
+        return;
+
+    enum { SIZE = 32 };
+    uint8_t img_data[SIZE][SIZE][4] = {0}, white[4][4][4], out[SIZE][SIZE][4];
+    for (int y = 0; y < SIZE; y++) {
+        for (int x = 0; x < SIZE; x++) {
+            img_data[y][x][0] = y < 4 ? 255 : 0;
+            img_data[y][x][3] = 255;
+        }
+    }
+    memset(white, 255, sizeof(white));
+
+    pl_tex src = pl_tex_create(gpu, pl_tex_params(
+        .w = SIZE, .h = SIZE, .format = fmt, .sampleable = true, .initial_data = img_data,
+    ));
+    pl_tex osd = pl_tex_create(gpu, pl_tex_params(
+        .w = 4, .h = 4, .format = fmt, .sampleable = true, .initial_data = white,
+    ));
+    pl_tex dst = pl_tex_create(gpu, pl_tex_params(
+        .w = SIZE, .h = SIZE, .format = fmt, .renderable = true, .host_readable = true,
+        .blit_dst = fmt->caps & PL_FMT_CAP_BLITTABLE,
+    ));
+    REQUIRE(src && osd && dst);
+
+    const struct pl_overlay_part part = { .src = {0, 0, 4, 4}, .dst = {0, 8, SIZE, 12} };
+    test_distort_overlay = (struct pl_overlay) {
+        .tex = osd, .mode = PL_OVERLAY_NORMAL, .coords = PL_OVERLAY_COORDS_SRC_FRAME,
+        .repr = pl_color_repr_rgb, .color = pl_color_space_srgb,
+        .parts = &part, .num_parts = 1,
+    };
+
+    const struct pl_distort_params flip = {
+        .transform.mat = {{{ 1, 0 }, { 0, -1 }}},
+    };
+
+    pl_renderer rr = pl_renderer_create(gpu->log, gpu);
+    for (int mode = 0; mode < 3; mode++) {
+        struct pl_frame image = {
+            .num_planes = 1,
+            .planes[0]  = { .texture = src, .components = 3, .component_mapping = {0, 1, 2} },
+            .repr       = pl_color_repr_rgb,
+            .color      = pl_color_space_srgb,
+            .acquire_overlays = test_acquire_overlays,
+        };
+        struct pl_frame target = {
+            .num_planes = 1,
+            .planes[0]  = { .texture = dst, .components = 4, .component_mapping = {0, 1, 2, 3} },
+            .repr       = pl_color_repr_rgb,
+            .color      = pl_color_space_srgb,
+        };
+        struct pl_render_params params = pl_render_default_params;
+        params.dither_params = NULL;
+        params.distort_params = &flip;
+        params.transparency = 0.5f;
+        params.skip_caching_single_frame = mode != 2;
+
+        const struct pl_frame *frame = &image;
+        uint64_t sig = 1;
+        double ts = 0.0;
+        struct pl_frame_mix mix = {
+            .num_frames = 1, .frames = &frame, .signatures = &sig, .timestamps = &ts,
+            .vsync_duration = 1.0,
+        };
+
+        pl_renderer_flush_cache(rr);
+        REQUIRE(mode ? pl_render_image_mix(rr, &mix, &target, &params)
+                     : pl_render_image(rr, &image, &target, &params));
+        REQUIRE(pl_tex_download(gpu, pl_tex_transfer_params(.tex = dst, .ptr = out)));
+
+        // Both the image bar (0..4 -> 28..32) and overlay (8..12 -> 20..24)
+        // must be flipped and attenuated equally by `transparency = 0.5`
+        REQUIRE_CMP(abs(out[30][SIZE / 2][0] - 128), <=, 2, "d");
+        REQUIRE_CMP(abs(out[22][SIZE / 2][0] - 128), <=, 2, "d");
+        REQUIRE_CMP(out[10][SIZE / 2][0], ==, 0, "u");
+        REQUIRE_CMP(out[2][SIZE / 2][0],  ==, 0, "u");
+    }
+
+    pl_renderer_destroy(&rr);
+    pl_tex_destroy(gpu, &src);
+    pl_tex_destroy(gpu, &osd);
+    pl_tex_destroy(gpu, &dst);
+}
+
 #ifdef PL_HAVE_DOVI
 
 // The composer of ETSI GS CCM 001 V1.1.1 clause 5.4, in its integer arithmetic
@@ -3159,6 +3258,7 @@ void gpu_shader_tests(pl_gpu gpu)
     pl_motion_tests(gpu);
     pl_render_tests(gpu);
     pl_render_offset_tests(gpu);
+    pl_render_distort_overlay_tests(gpu);
     pl_render_bits_tests(gpu);
     pl_render_deband_tests(gpu);
     pl_ycbcr_tests(gpu);

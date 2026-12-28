@@ -2902,6 +2902,19 @@ static bool pass_output_target(struct pass_state *pass)
 
     struct img *img = &pass->img;
 
+    // Overlays of cached frames are already part of the image
+    bool need_overlays = pass->info.stage != PL_RENDER_STAGE_BLEND;
+    if (params->distort_params && need_overlays &&
+        (image->num_overlays || image->acquire_overlays))
+    {
+        pl_shader_set_alpha(img_sh(pass, img), &img->repr, PL_ALPHA_PREMULTIPLIED);
+        pl_tex tex = img_tex(pass, img);
+        if (!tex)
+            return false;
+        draw_image_overlays(pass, tex);
+        need_overlays = false;
+    }
+
     bool need_clear = pl_frame_is_cropped(target);
     pl_tex border_tex = NULL;
     const struct img border_img = *img;
@@ -3289,7 +3302,7 @@ static bool pass_output_target(struct pass_state *pass)
         if (!ok)
             return false;
 
-        if (pass->info.stage != PL_RENDER_STAGE_BLEND) {
+        if (need_overlays) {
             acquire_overlays(pass, image, &pass->overlays_acquired.image);
             draw_overlays(pass, plane->texture, plane->components,
                           plane->component_mapping, image->overlays,

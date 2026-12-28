@@ -2979,7 +2979,12 @@ static bool pass_output_target(struct pass_state *pass)
     if (params->distort_params) {
         struct pl_distort_params dpars = *params->distort_params;
         if (dpars.alpha_mode) {
-            pl_shader_set_alpha(img_sh(pass, img), &img->repr, dpars.alpha_mode);
+            if (img->repr.alpha != dpars.alpha_mode &&
+                img->repr.alpha != PL_ALPHA_NONE &&
+                img->repr.alpha != PL_ALPHA_UNKNOWN)
+            {
+                pl_shader_set_alpha(img_sh(pass, img), &img->repr, dpars.alpha_mode);
+            }
             img->repr.alpha = dpars.alpha_mode;
             img->comps = 4;
         }
